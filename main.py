@@ -36,6 +36,7 @@ MAKE_WEBHOOK_URL = os.getenv("MAKE_WEBHOOK_URL", "")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
 TWILIO_PHONE_NUMBER = os.getenv("TWILIO_PHONE_NUMBER", "")
+TWILIO_VOICE = "Google.en-US-Neural2-D"
 SCHEDULING_LINK = os.getenv("SCHEDULING_LINK", "")
 twilio_validator = RequestValidator(TWILIO_AUTH_TOKEN)
 
@@ -298,7 +299,8 @@ async def handle_incoming_call(From: str = Form(...)):
 
         response.say(
             f"Thank you for calling {COMPANY_NAME}. "
-            "We are sending a text message to your number now with a link to our contact form. Goodbye."
+            "We are sending a text message to your number now with a link to our contact form. Goodbye.",
+            voice=TWILIO_VOICE,
         )
         response.hangup()
         return Response(content=str(response), media_type="application/xml")
@@ -332,12 +334,13 @@ async def handle_incoming_call(From: str = Form(...)):
     gather.say(
         f"Thank you for calling {COMPANY_NAME}. "
         "Press 1 to confirm that you would like us to send you a text message from our automated messaging service with a link to our contact form, "
-        "and we will get back to you as soon as possible."
+        "and we will get back to you as soon as possible.",
+        voice=TWILIO_VOICE,
     )
     response.append(gather)
 
     # Fallback if the caller does not press anything
-    response.say("We did not receive any input. Goodbye.")
+    response.say("We did not receive any input. Goodbye.", voice=TWILIO_VOICE)
     response.hangup()
     return Response(content=str(response), media_type="application/xml")
 
@@ -387,14 +390,15 @@ async def gather_result(
         })
 
         response.say(
-            "Perfect. We are sending a text message to your number now. Goodbye."
+            "Perfect. We are sending a text message to your number now. Goodbye.",
+            voice=TWILIO_VOICE,
         )
         response.hangup()
 
     else:
         # Unrecognised keypress or no valid option
         log_call(From, "Invalid Input", f"Caller pressed: {Digits}")
-        response.say("That was not a valid option. Please call back and try again. Goodbye.")
+        response.say("That was not a valid option. Please call back and try again. Goodbye.", voice=TWILIO_VOICE)
         response.hangup()
 
     return Response(content=str(response), media_type="application/xml")
