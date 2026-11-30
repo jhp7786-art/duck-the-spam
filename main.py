@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import hmac
 import hashlib
@@ -20,6 +21,19 @@ load_dotenv()
 
 # Module-level logger — available to all functions below
 logger = logging.getLogger(__name__)
+
+
+def normalize_phone(phone: str | None) -> str:
+    """Normalize US phone numbers to E.164 (+1XXXXXXXXXX) format."""
+    if not phone:
+        return ""
+    stripped = str(phone).strip()
+    digits = re.sub(r"\D", "", stripped)
+    if len(digits) == 10:
+        return f"+1{digits}"
+    if len(digits) == 11 and digits.startswith("1"):
+        return f"+{digits}"
+    return stripped
 
 # --- CONFIGURATION ---
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -114,6 +128,7 @@ async def log_lead(payload: LeadPayload, x_api_key: str = Header(None)):
     if not API_SECRET_KEY or x_api_key != API_SECRET_KEY:
         raise HTTPException(status_code=401, detail="Unauthorized")
         
+    normalized_phone = normalize_phone(payload.phone)
     conn = get_db_connection()
     try:
         with conn:
@@ -122,7 +137,7 @@ async def log_lead(payload: LeadPayload, x_api_key: str = Header(None)):
                     INSERT INTO leads (phone, appliance, issue, status)
                     VALUES (%s, %s, %s, %s)
                     RETURNING id;
-                """, (payload.phone, payload.appliance, payload.issue, "Awaiting Booking"))
+                """, (normalized_phone, payload.appliance, payload.issue, "Awaiting Booking"))
                 lead_id = cur.fetchone()[0]
                 
         return {"status": "success", "lead_id": lead_id}
@@ -282,7 +297,7 @@ async def handle_incoming_call(From: str = Form(...)):
                 twilio_client.messages.create(
                     body=sms_body,
                     from_=TWILIO_PHONE_NUMBER,
-                    to=From,
+                    to=normalize_phone(From),
                 )
                 logger.info(f"Web-form SMS sent to VIP {From}")
             except Exception as e:
@@ -371,7 +386,7 @@ async def gather_result(
                 twilio_client.messages.create(
                     body=sms_body,
                     from_=TWILIO_PHONE_NUMBER,
-                    to=From,
+                    to=normalize_phone(From),
                 )
                 logger.info(f"Web-form SMS sent to {From}")
             except Exception as e:
@@ -454,6 +469,7 @@ async def receive_new_lead(payload: LeadPayload, x_api_key: str = Header(None)):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     # ── DB Insert ────────────────────────────────────────────────────────────
+    normalized_phone = normalize_phone(payload.phone)
     conn = get_db_connection()
     lead_id = None
     try:
@@ -463,7 +479,7 @@ async def receive_new_lead(payload: LeadPayload, x_api_key: str = Header(None)):
                     INSERT INTO leads (name, phone, address, appliance, issue, status)
                     VALUES (%s, %s, %s, %s, %s, 'new')
                     RETURNING id;
-                """, (payload.name, payload.phone, payload.address, payload.appliance, payload.issue))
+                """, (payload.name, normalized_phone, payload.address, payload.appliance, payload.issue))
                 lead_id = cur.fetchone()[0]
     except Exception as e:
         logger.error(f"Failed to insert new lead into DB: {e}")
@@ -493,7 +509,7 @@ async def receive_new_lead(payload: LeadPayload, x_api_key: str = Header(None)):
         "lead_id": lead_id,
         "lead": {
             "name": payload.name,
-            "phone": payload.phone,
+            "phone": normalized_phone,
             "address": payload.address,
             "appliance": payload.appliance,
             "issue": payload.issue,
@@ -514,6 +530,7 @@ async def carrd_lead(payload: LeadPayload, x_api_key: str = Header(None)):
     if not API_SECRET_KEY or x_api_key != API_SECRET_KEY:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
+    normalized_phone = normalize_phone(payload.phone)
     conn = get_db_connection()
     lead_id = None
     try:
@@ -523,7 +540,7 @@ async def carrd_lead(payload: LeadPayload, x_api_key: str = Header(None)):
                     INSERT INTO leads (name, phone, address, appliance, issue, status)
                     VALUES (%s, %s, %s, %s, %s, 'new')
                     RETURNING id;
-                """, (payload.name, payload.phone, payload.address, payload.appliance, payload.issue))
+                """, (payload.name, normalized_phone, payload.address, payload.appliance, payload.issue))
                 lead_id = cur.fetchone()[0]
     except Exception as e:
         logger.error(f"Carrd lead DB insert failed: {e}")
@@ -537,7 +554,7 @@ async def carrd_lead(payload: LeadPayload, x_api_key: str = Header(None)):
         "lead_id": lead_id,
         "lead": {
             "name": payload.name,
-            "phone": payload.phone,
+            "phone": normalized_phone,
             "address": payload.address,
             "appliance": payload.appliance,
             "issue": payload.issue,
@@ -610,7 +627,7 @@ async def facebook_lead_webhook(request: Request):
         raise HTTPException(status_code=400, detail="Malformed Facebook lead payload")
 
     name = lead_fields.get("full_name", lead_fields.get("first_name", "Unknown"))
-    phone = lead_fields.get("phone_number", lead_fields.get("phone", ""))
+    phone = normalize_phone(lead_fields.get("phone_number", lead_fields.get("phone", "")))
     address = lead_fields.get("street_address", lead_fields.get("city", "Unknown"))
     appliance = lead_fields.get("appliance", "Unknown")
     issue = lead_fields.get("issue", lead_fields.get("description", ""))
@@ -683,7 +700,7 @@ async def process_slack_interaction(action_id: str, lead_id: int, response_url: 
             cur.execute("SELECT phone, appliance FROM leads WHERE id = %s", (lead_id,))
             row = cur.fetchone()
             if row:
-                lead_phone, lead_appliance = row
+                lead_phone, lead_appliance = normalize_phone(row[0]), row[1]
     except Exception as e:
         logger.error(f"Failed to fetch lead {lead_id} from database: {e}")
     finally:
