@@ -8,6 +8,7 @@ import logging
 import asyncio
 import smtplib
 from email.message import EmailMessage
+from urllib.parse import urlencode
 import psycopg2
 import requests
 from fastapi import FastAPI, Form, Response, Header, HTTPException, Request, Depends, BackgroundTasks
@@ -692,15 +693,22 @@ async def process_slack_interaction(action_id: str, lead_id: int, response_url: 
 
     # 1. Fetch Lead info from database
     conn = None
+    lead_name = None
     lead_phone = None
+    lead_address = None
     lead_appliance = "Appliance"
+    lead_issue = None
     try:
         conn = get_db_connection()
         with conn.cursor() as cur:
-            cur.execute("SELECT phone, appliance FROM leads WHERE id = %s", (lead_id,))
+            cur.execute("SELECT name, phone, address, appliance, issue FROM leads WHERE id = %s", (lead_id,))
             row = cur.fetchone()
             if row:
-                lead_phone, lead_appliance = normalize_phone(row[0]), row[1]
+                lead_name = row[0]
+                lead_phone = normalize_phone(row[1])
+                lead_address = row[2]
+                lead_appliance = row[3]
+                lead_issue = row[4]
     except Exception as e:
         logger.error(f"Failed to fetch lead {lead_id} from database: {e}")
     finally:
@@ -718,7 +726,23 @@ async def process_slack_interaction(action_id: str, lead_id: int, response_url: 
     elif action_id == "offer_pm":
         sms_body = f"Hi, this is {COMPANY_NAME}. We have an arrival window open tomorrow afternoon for your {lead_appliance} repair. Would you like us to schedule you then? Reply YES to confirm. Reply STOP to opt out."
     elif action_id == "send_link":
-        sms_body = f"Hi, this is {COMPANY_NAME}. Please use this link to schedule your {lead_appliance} repair: {SCHEDULING_LINK}. Reply STOP to opt out."
+        scheduling_url = SCHEDULING_LINK
+        if SCHEDULING_LINK:
+            params = {}
+            if lead_name and lead_name.strip() and lead_name.strip() != "Unknown":
+                params["name"] = lead_name.strip()
+            if lead_phone:
+                params["attendeePhoneNumber"] = lead_phone
+            if lead_address and lead_address.strip() and lead_address.strip() != "Unknown":
+                params["location"] = lead_address.strip()
+            if lead_appliance and lead_appliance.strip() and lead_appliance.strip() != "Unknown":
+                params["title"] = lead_appliance.strip()
+            if lead_issue and lead_issue.strip():
+                params["notes"] = lead_issue.strip()
+            if params:
+                separator = "&" if "?" in SCHEDULING_LINK else "?"
+                scheduling_url = f"{SCHEDULING_LINK}{separator}{urlencode(params)}"
+        sms_body = f"Hi, this is {COMPANY_NAME}. Please use this link to schedule your {lead_appliance} repair: {scheduling_url}. Reply STOP to opt out."
 
     if sms_body and lead_phone:
         if not TWILIO_PHONE_NUMBER:
